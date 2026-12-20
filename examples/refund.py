@@ -9,6 +9,8 @@ it does not run agents.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from proto2sysml.concordat import Agent, human, tool
 
 
@@ -18,7 +20,7 @@ class Budget:
 
 
 class RefundAgent(Agent):
-    final = {"refunded", "denied"}
+    final: ClassVar[set[str]] = {"refunded", "denied"}
     budget = Budget
 
     @tool(when="start", then={True: "verified", False: "denied"})

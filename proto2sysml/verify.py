@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from typing import Any
 
 TRANSITION = re.compile(
     r"transition\s+(?P<name>\w+)(?P<body>.*?)then\s+(?P<target>\w+)\s*;",
@@ -82,12 +83,13 @@ def _field(pattern: re.Pattern[str], body: str, group: str) -> str:
     return match.group(group) if match else ""
 
 
-def check(job: dict) -> list[str]:
+def check(job: dict[str, Any]) -> list[str]:
     import sysmlpy
 
     problems: list[str] = []
     for model_spec in job["models"]:
-        source = open(model_spec["file"], encoding="utf-8").read()
+        with open(model_spec["file"], encoding="utf-8") as handle:
+            source = handle.read()
         model = sysmlpy.loads(source)
         if model.messages:
             problems.extend(f"{model_spec['file']}: {message}" for message in model.messages)

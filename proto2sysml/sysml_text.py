@@ -123,6 +123,10 @@ class Machine:
     initial: str = ""
     owner: str | None = None
     attributes: tuple[tuple[str, str], ...] = ()
+    #: Attributes declared inside the state def. A guard can only see these, not the
+    #: attributes of the part that owns the machine, which is a namespace boundary rather
+    #: than a scoping nuisance.
+    locals: tuple[tuple[str, str], ...] = ()
 
     def emit(self) -> str:
         out: list[str] = []
@@ -131,6 +135,8 @@ class Machine:
         # state is assumed, which is an accident waiting to become a behaviour change.
         if self.initial:
             out.append(f"{INDENT * 2}entry; then {self.initial};")
+        for key, value in self.locals:
+            out.append(f"{INDENT * 2}attribute {key} = {value};")
         for state in self.states:
             if state in self.finals:
                 out.append(f"{INDENT * 2}state {state} {{")
@@ -165,28 +171,48 @@ class Machine:
 
 
 def efsm_machine(efsm: Efsm) -> Machine:
-    """Translate an EFSM into the neutral form, keeping names readable."""
-    states = tuple(
-        identifier(state.name.replace(f"{efsm.protocol}__{efsm.role}_", f"s_{efsm.role.lower()}_"))
-        for state in efsm.states
-    )
-    rename = {
-        state.name: new for state, new in zip(efsm.states, states, strict=True)
-    }
-    finals = frozenset(rename[name] for name in efsm.accepting())
+    """Translate an EFSM into the neutral form, keeping names readable.
+
+    Two translation decisions are worth stating.
+
+    The EFSM begins with a synthetic state whose only edge is a tau to the first real state.
+    SysML has a construct for exactly that, so the pair is folded into ``entry; then <first>``
+    rather than modelled as a state every consumer would have to special-case.
+
+    A state with two outgoing sends is the role choosing. Emitted as two unguarded
+    transitions it is nondeterminism, and a simulator may resolve it by picking either; so
+    each send is guarded by a boolean named after its label, and the booleans are declared on
+    the party. Choosing a branch then means setting one of them, which is what the protocol
+    actually leaves to the application.
+    """
+    prefix = f"{efsm.protocol}__{efsm.role}_"
+
+    def short(name: str) -> str:
+        return identifier(name.replace(prefix, f"s_{efsm.role.lower()}_"))
+
+    outgoing = efsm.outgoing(efsm.initial)
+    dropped: set[str] = set()
+    initial = efsm.initial
+    if len(outgoing) == 1 and outgoing[0].kind == "tau":
+        initial = outgoing[0].target
+        dropped.add(efsm.initial)
+    rename = {state.name: short(state.name) for state in efsm.states if state.name not in dropped}
+    decisions = set(efsm.decisions())
+    choices: list[tuple[str, str]] = []
     transitions: list[Transition] = []
     for index, edge in enumerate(efsm.transitions):
-        if edge.kind == "tau":
-            trigger = guard = effect = ""
-        elif edge.kind == "recv":
+        if edge.source not in rename or edge.target not in rename:
+            continue
+        trigger = guard = effect = ""
+        if edge.kind == "recv":
             trigger = identifier(f"msg_{edge.label}")
-            guard = effect = ""
         elif edge.kind == "send":
-            trigger = ""
             effect = identifier(f"send_{edge.label}_to_{edge.peer}")
-            guard = ""
-        else:  # call
-            trigger = guard = ""
+            if edge.source in decisions:
+                guard = identifier(f"{edge.label}_chosen")
+                if (guard, "false") not in choices:
+                    choices.append((guard, "false"))
+        elif edge.kind == "call":
             effect = identifier(f"call_{edge.label}")
         transitions.append(
             Transition(
@@ -200,17 +226,18 @@ def efsm_machine(efsm: Efsm) -> Machine:
         )
     return Machine(
         name=identifier(f"{efsm.protocol}__{efsm.role}"),
-        states=states,
-        finals=finals,
+        states=tuple(rename.values()),
+        finals=frozenset(rename[name] for name in efsm.accepting() if name in rename),
         transitions=tuple(transitions),
         # The party is the part that owns the protocol as its behaviour; naming it after
         # both the protocol and the role keeps two protocols with one role name apart.
         owner=identifier(f"{efsm.protocol}_{efsm.role}_Party"),
-        initial=rename[efsm.initial],
+        locals=tuple(choices),
+        initial=rename[initial],
     )
 
 
-def concordat_machine(protocol: "object") -> Machine:
+def concordat_machine(protocol: object) -> Machine:
     """Translate a Concordat-style protocol into the neutral form.
 
     An action is an incoming call from the model, so it becomes a trigger; the state it

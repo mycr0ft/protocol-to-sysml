@@ -28,6 +28,7 @@ notation as the rest of the system model.
 | internal move (tau) | `transition t first S then T;` |
 | subprotocol call | `transition t first S do action call_P then T;` |
 | decision on a result | two transitions, `if true` / `if false` |
+| decision by the role | one guarded transition per option, `if <label>_chosen` |
 | budget | `attribute tokens = 50000;` on the owning `part def` |
 | role as a party | `part def Seller { state conversation : Negotiation__Seller; }` |
 
@@ -47,8 +48,11 @@ projects installed editable:
 
 ```
 emitted out/refund_agent.sysml: 1 machine(s), 5 states, 5 transitions
-emitted out/scribble_roles.sysml: 6 machine(s), 32 states, 32 transitions
-OK: 2 models, 7 machines, 37 states, 37 transitions, all fields equal, dumps idempotent
+emitted out/scribble_roles.sysml: 6 machine(s), 30 states, 30 transitions
+OK: 2 models, 7 machines, 35 states, 35 transitions, initial states and all fields equal,
+    semantic analysis clean, dumps idempotent
+OK: RefundAgentProtocol ran start -> verified -> awaiting_approval -> refunded
+OK: Negotiation__Buyer ran s_buyer_Round -> s_buyer_5 -> s_buyer_8
 ```
 
 Exit status is 1 on any disagreement. The gate is not "the file parses": for every machine it
@@ -60,6 +64,25 @@ Two of those fields have to be read from the re-emitted text rather than from sy
 public model: `Transition` does not expose `effect` and `State` does not expose `doc`,
 although both survive parsing and re-emission. The text that is read is sysmlpy's own
 normalised dump, which is why the idempotence check is part of the gate.
+
+The last two lines are not parsing: they are `sysmlpy.sim` executing the generated model,
+one trigger at a time, and the states it visits are compared with the expected path. A model
+that only parses is a diagram; a model that runs is behaviour.
+
+## Two findings worth knowing
+
+- **A decision must be a guard.** Emitting the buyer's `accept` and `counter` as two
+  unguarded effect transitions makes them nondeterministic, and `sysmlpy.sim` resolves that
+  by picking one. The emitter now writes `if accept_chosen` / `if counter_chosen` and
+  declares those booleans inside the state def, so selecting a branch is an explicit act:
+  `StateSimulator(model, focus="Negotiation__Buyer", values={"accept_chosen": True})`.
+- **`StateSimulator.step()` fires trigger transitions.** A run-to-completion step should
+  only fire transitions with no trigger, but a step taken at a state that is waiting for a
+  message will fire that transition as if the message had arrived. Minimal reproducer: a
+  machine with `state waiting;` and `transition t first waiting accept msg_x then done;`
+  returns `True` from `step()` and moves to `done`. The gate therefore drives scenarios with
+  explicit triggers, and the Buyer scenario above deliberately sends nothing it has not
+  declared.
 
 ## Tests
 

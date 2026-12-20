@@ -21,8 +21,12 @@ the mapping is preserved so the SysML emission can carry the guard.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, ClassVar
+from typing import Any, ClassVar
+
+#: Attribute set on a decorated method to record the action it declares.
+PROTOCOL_ACTION = "__protocol_action__"
 
 
 @dataclass(frozen=True)
@@ -130,7 +134,9 @@ class Agent:
         self.budgets = budgets
 
 
-def tool(when: str, then: str | dict[Any, str]) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def tool(
+    when: str, then: str | dict[Any, str]
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
         record = Action(
             name=function.__name__,
@@ -139,13 +145,15 @@ def tool(when: str, then: str | dict[Any, str]) -> Callable[[Callable[..., Any]]
             kind="tool",
             signature=_signature(function),
         )
-        setattr(function, "__protocol_action__", record)
+        setattr(function, PROTOCOL_ACTION, record)
         return function
 
     return decorate
 
 
-def human(when: str, approve: str, reject: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+def human(
+    when: str, approve: str, reject: str
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
         record = Action(
             name=function.__name__,
@@ -154,7 +162,7 @@ def human(when: str, approve: str, reject: str) -> Callable[[Callable[..., Any]]
             kind="human",
             signature=_signature(function),
         )
-        setattr(function, "__protocol_action__", record)
+        setattr(function, PROTOCOL_ACTION, record)
         return function
 
     return decorate
@@ -169,7 +177,7 @@ def from_class(cls: type) -> Protocol:
     """Extract the protocol a decorated class declares, in declaration order."""
     actions: list[Action] = []
     for name, member in vars(cls).items():
-        record = getattr(member, "__protocol_action__", None)
+        record = getattr(member, PROTOCOL_ACTION, None)
         if isinstance(record, Action):
             actions.append(record)
         if name.startswith("_"):

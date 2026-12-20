@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from proto2sysml import concordat
 
 
 class BadUnreachable(concordat.Agent):
-    final = {"done"}
+    final: ClassVar[set[str]] = {"done"}
 
     @concordat.tool(when="start", then="done")
     def go(self) -> None:
@@ -18,7 +20,7 @@ class BadUnreachable(concordat.Agent):
 
 
 class BadDeadEnd(concordat.Agent):
-    final = {"done"}
+    final: ClassVar[set[str]] = {"done"}
 
     @concordat.tool(when="start", then="stuck")
     def go(self) -> None:
@@ -30,7 +32,7 @@ class BadDeadEnd(concordat.Agent):
 
 
 class Decides(concordat.Agent):
-    final = {"yes", "no"}
+    final: ClassVar[set[str]] = {"yes", "no"}
 
     @concordat.tool(when="start", then={True: "yes", False: "no"})
     def check(self) -> bool:

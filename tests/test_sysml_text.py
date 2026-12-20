@@ -45,11 +45,16 @@ def test_package_declares_every_trigger_and_effect() -> None:
             assert f"action def {transition.effect};" in text
 
 
-def test_efsm_machine_marks_finals_and_renders_sends_as_effects() -> None:
+def _negotiation_machines():
     from examples.scribble_roles import efsms
 
-    seller = efsms("Negotiation", __import__("pathlib").Path.home() / "proj" / "scribble-py" / "examples" / "negotiation.scr")
-    machine = sysml_text.efsm_machine(seller[1])
+    examples = __import__("pathlib").Path.home() / "proj" / "scribble-py" / "examples"
+    return efsms("Negotiation", examples / "negotiation.scr")
+
+
+def test_efsm_machine_marks_finals_and_renders_sends_as_effects() -> None:
+    _buyer, seller = _negotiation_machines()
+    machine = sysml_text.efsm_machine(seller)
     assert machine.name == "Negotiation__Seller"
     assert len(machine.finals) == 1
     effects = [t.effect for t in machine.transitions if t.effect]
@@ -57,3 +62,24 @@ def test_efsm_machine_marks_finals_and_renders_sends_as_effects() -> None:
     text = machine.emit()
     assert "accept msg_accept" in text
     assert "do action send_quote_to_Buyer" in text
+
+
+def test_entry_state_is_folded_into_the_entry_marker() -> None:
+    buyer = _negotiation_machines()[0]
+    machine = sysml_text.efsm_machine(buyer)
+    # The EFSM has 9 states including the synthetic entry point; SysML gets 8 and an
+    # `entry; then <first>;` line, so no consumer has to special-case the stub state.
+    assert machine.initial == "s_buyer_Round"
+    assert machine.states == tuple(s for s in machine.states if s != "s_buyer_0")
+    assert len(machine.states) == 8
+    assert "entry; then s_buyer_Round;" in machine.emit()
+
+
+def test_a_decision_becomes_a_guard_not_nondeterminism() -> None:
+    machine = sysml_text.efsm_machine(_negotiation_machines()[0])
+    guarded = {t.guard for t in machine.transitions if t.guard}
+    assert guarded == {"accept_chosen", "counter_chosen"}
+    assert dict(machine.locals) == {"accept_chosen": "false", "counter_chosen": "false"}
+    text = machine.emit()
+    assert "attribute accept_chosen = false;" in text
+    assert "if accept_chosen" in text
