@@ -26,7 +26,7 @@ Scribble source  ->  scribble-py            ->  EFSM  ->  protocol-to-sysml  -> 
 - Current gate output: 2 models, 7 machines, 35 states, 35 transitions, semantic analysis
   clean, dumps idempotent, plus two simulated scenarios (refund agent and negotiation buyer).
 
-## 1. `StateSimulator.step()` fires trigger transitions
+## 1. `StateSimulator.step()` fires trigger transitions — **FIXED in sysmlpy 0.106.18**
 
 **Defect, in `~/proj/sysmlpy`.** A run-to-completion step should fire only completion
 transitions, but a step taken in a state that is waiting for a message fires the message
@@ -58,6 +58,20 @@ Done when: `step()` refuses to fire a transition with a trigger, a regression te
 reproducer above (and the legit cases, since completion cascades must still work), and the
 full sysmlpy gate is green. Check whether `send()` has the mirror-image bug (firing a
 completion transition when no trigger matches) before writing the test.
+
+**How it was fixed (sysmlpy 0.106.18, PR mycr0ft/sysmlpy#116).** A step now offers only
+locally generated events: completion transitions first, then time triggers (`accept after
+30 [s]`, `accept at t > 5`) — the clock produces those, the caller does not. A signal
+trigger never fires on a step, guard or no guard; `send()` stays the only path, and a refused
+step logs the trigger and points at `send()` (`'msg_x' is a signal trigger from 'waiting';
+deliver it with send()`). `send()` had no mirror-image bug: it matches by trigger name and
+already refuses completion transitions, so it only gained a pinning test. Time triggers were
+mis-extracted besides, surfacing as a signal named `s` (the unit name) instead of
+`after 30[s]`; that is fixed in the same change.
+
+The reproducer above now gives `step() -> False`, `state == 'waiting'`, then
+`send("msg_x") -> True` and `'done'`. The bridge's `gate.py` still runs both scenarios
+(`RefundAgentProtocol` and `Negotiation__Buyer`) to their expected end states.
 
 ## 2. Payload types on EFSM edges
 
