@@ -285,12 +285,15 @@ def concordat_machine(protocol: object) -> Machine:
     )
 
 
-def package(machines: list[Machine], name: str = "ProtocolModels") -> str:
+def package(machines: list[Machine], name: str = "ProtocolModels", preface: str = "") -> str:
     """Wrap machines in a package with the definitions they refer to.
 
     Nested package headers are emitted as nested bodies because a dotted header is a syntax
-    error in the textual notation.
+    error in the textual notation. ``preface`` is an already-rendered block (requirements and
+    verification cases, in practice) placed after the shared declarations and before the
+    machines, so a reader meets the claims before the behaviour they are about.
     """
+
     declarations: list[str] = []
     for machine in machines:
         for line in machine.declarations():
@@ -299,6 +302,9 @@ def package(machines: list[Machine], name: str = "ProtocolModels") -> str:
     body: list[str] = [f"package {name} {{"]
     body.extend(declarations)
     body.append("")
+    if preface:
+        body.append(preface)
+        body.append("")
     for machine in machines:
         if machine.owner:
             body.append(f"{INDENT}part def {machine.owner} {{")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from proto2sysml import concordat, sysml_text
 from proto2sysml.sysml_text import identifier
 
@@ -45,7 +47,7 @@ def test_package_declares_every_trigger_and_effect() -> None:
             assert f"action def {transition.effect};" in text
 
 
-def _negotiation_machines():
+def _negotiation_machines() -> list[Any]:
     from examples.scribble_roles import efsms
 
     examples = __import__("pathlib").Path.home() / "proj" / "scribble-py" / "examples"

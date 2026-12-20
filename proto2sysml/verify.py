@@ -7,7 +7,8 @@ It reads a JSON job from stdin:
 
     {"models": [{"file": "...", "machines": [{"name": ..., "states": [...],
                  "finals": [...], "transitions": [{"name","source","target",
-                 "trigger","effect","guard"}]}]}]}
+                 "trigger","effect","guard"}]}],
+                 "requirements": [{"name", "subject", "doc"}]}]}
 
 and checks, per machine, that the model says what the emitter meant: the state set, the
 final states, and every transition's source, target, trigger, guard and effect.
@@ -18,6 +19,14 @@ target, trigger and guard. Two do not: the public `Transition` does not expose `
 `State` does not expose `doc`, although both survive parsing and re-emission. So the check
 reads those from the re-emitted text, which is the artifact a consumer would get, and the
 idempotence check below is what makes the text trustworthy.
+
+Requirements are checked twice. `Model.requirements` returns the `requirement def` nodes
+with their `doc` text, so a requirement's name and statement are read from the model, and
+`Model.verifications` exposes the case whose `verified_requirements` binds the link — for the
+`verify X;` spelling this bridge emits. (sysmlpy 0.106.24: the `verify requirement X;`
+spelling still leaves `verified_requirements` empty upstream, issue #124, so the emitter
+writes `verify X;`. The re-emitted text is still matched as a second check, and the
+idempotence check below is what makes the text trustworthy.)
 
 Exit status is 1 with a printed diff if anything disagrees. Parsing the file is not enough
 on its own: sysmlpy is lenient about semantics, and two declarations with the same name in
@@ -83,6 +92,74 @@ def _field(pattern: re.Pattern[str], body: str, group: str) -> str:
     return match.group(group) if match else ""
 
 
+def requirements_in(model: Any) -> dict[str, Any]:
+    """Every ``requirement def`` in the model, by name, read through the public model."""
+    found: dict[str, Any] = {}
+    for package in model.packages:
+        for requirement in package.find_all(type="requirement"):
+            found[requirement.name] = requirement
+    return found
+
+
+def check_requirements(model_spec: dict[str, Any], model: Any, text: str) -> list[str]:
+    """Each declared requirement exists with its statement, and a case verifies it."""
+    problems: list[str] = []
+    declared = {spec["name"]: spec for spec in model_spec.get("requirements", [])}
+    if not declared:
+        return problems
+    found = requirements_in(model)
+    for name, spec in declared.items():
+        requirement = found.get(name)
+        if requirement is None:
+            problems.append(
+                f"{model_spec['file']}: requirement {name} is not in the model "
+                f"(found {sorted(found)})"
+            )
+            continue
+        if requirement.doc != spec["doc"]:
+            problems.append(
+                f"{model_spec['file']}: {name} statement is {requirement.doc!r}, "
+                f"expected {spec['doc']!r}"
+            )
+        case_name = f"{name}Verification"
+        case = next((v for v in model.verifications if v.name == case_name), None)
+        if case is None:
+            problems.append(f"{model_spec['file']}: no verification case {case_name}")
+        elif name not in case.verified_requirements:
+            problems.append(
+                f"{model_spec['file']}: {case_name}.verified_requirements is "
+                f"{case.verified_requirements}, expected to contain {name!r}"
+            )
+        try:
+            block = declaration_block(text, "verification", case_name)
+        except LookupError as error:
+            problems.append(f"{model_spec['file']}: {error}")
+            continue
+        if not re.search(rf"verify\s+{re.escape(name)}\s*;", block):
+            problems.append(f"{model_spec['file']}: {case_name} does not verify requirement {name}")
+        if not re.search(rf"subject\s+agent\s*:\s*{re.escape(spec['subject'])}\s*;", block):
+            problems.append(
+                f"{model_spec['file']}: {case} does not take a subject of type {spec['subject']}"
+            )
+    return problems
+
+
+def declaration_block(text: str, keyword: str, name: str) -> str:
+    """The body of one ``<keyword> def <name> { ... }``, by brace matching."""
+    match = re.search(rf"{keyword}\s+def\s+{re.escape(name)}\s*\{{", text)
+    if not match:
+        raise LookupError(f"no {keyword} def named {name} in the re-emitted text")
+    depth = 0
+    for index in range(match.end() - 1, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[match.end() : index]
+    raise LookupError(f"unbalanced braces in {keyword} def {name}")
+
+
 def check(job: dict[str, Any]) -> list[str]:
     import sysmlpy
 
@@ -101,6 +178,7 @@ def check(job: dict[str, Any]) -> list[str]:
         text = model.dump()
         if sysmlpy.loads(text).dump() != text:
             problems.append(f"{model_spec['file']}: dump -> parse -> dump is not idempotent")
+        problems.extend(check_requirements(model_spec, model, text))
         for spec in model_spec["machines"]:
             try:
                 block = machine_block(text, spec["name"])
@@ -154,10 +232,11 @@ def main() -> int:
     machines = sum(len(m["machines"]) for m in job["models"])
     states = sum(len(m["states"]) for model in job["models"] for m in model["machines"])
     transitions = sum(len(m["transitions"]) for model in job["models"] for m in model["machines"])
+    required = sum(len(model.get("requirements", [])) for model in job["models"])
     print(
         f"OK: {len(job['models'])} models, {machines} machines, {states} states, "
-        f"{transitions} transitions, initial states and all fields equal, "
-        f"semantic analysis clean, dumps idempotent"
+        f"{transitions} transitions, {required} requirements verified in the model, "
+        f"initial states and all fields equal, semantic analysis clean, dumps idempotent"
     )
     return 0
 

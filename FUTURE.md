@@ -17,14 +17,16 @@ Scribble source  ->  scribble-py            ->  EFSM  ->  protocol-to-sysml  -> 
   projection, `scribble.efsm`, docs site at <https://mycr0ft.github.io/scribble-py/>.
   Gate: 105 tests, `ruff check`, `ruff format --check`, `mypy` strict, `mkdocs build --strict`.
 - `~/proj/protocol-to-sysml` (`mycr0ft/protocol-to-sysml`, MPL-2.0, 0.1.0): Concordat-style
-  protocol model, SysML v2 emitters, and `gate.py`, which emits, validates against the
-  source machines, runs `sysmlpy.analyze` and `sysmlpy.sim`, and checks dump idempotence.
-  11 tests, `ruff` and `mypy` strict clean locally; there is no CI yet.
+  protocol model, SysML v2 emitters, and `gate.py`, which decides the protocol's requirements
+  over every path, emits, validates against the source machines, runs `sysmlpy.analyze` and
+  `sysmlpy.sim`, and checks dump idempotence. 19 tests, `ruff` and `mypy` strict clean
+  locally; there is no CI yet.
 - The gate needs two interpreters on purpose:
   `~/proj/scribble-py/.venv/bin/python gate.py` (emitter, imports `scribble`) and
   `~/proj/sysmlpy/.venv/bin/python` (validator, imports `sysmlpy`).
-- Current gate output: 2 models, 7 machines, 35 states, 35 transitions, semantic analysis
-  clean, dumps idempotent, plus two simulated scenarios (refund agent and negotiation buyer).
+- Current gate output: 2 requirements decided over 3 paths, 2 models, 7 machines, 35 states,
+  35 transitions, 2 requirements verified in the model, semantic analysis clean, dumps
+  idempotent, plus two simulated scenarios (refund agent and negotiation buyer).
 
 ## 1. `StateSimulator.step()` fires trigger transitions — **FIXED in sysmlpy 0.106.18**
 
@@ -46,8 +48,8 @@ package P {
 
 ```python
 sim = StateSimulator(sysmlpy.loads(open("step.sysml").read()), focus="M")
-sim.step()          # True
-sim.state           # 'done'
+sim.step()  # True
+sim.state  # 'done'
 ```
 
 `sim.log` names it: `'waiting' --msg_x[None]--> 'done'`. It matters beyond aesthetics: a
@@ -104,35 +106,55 @@ Done when: `Delegating__Server` expands to include `Login`'s client-side steps i
 the role substitution, recursion in the callee is either handled or rejected with a
 diagnostic, and the state count is asserted rather than eyeballed.
 
-## 4. Requirements and verification cases in the model
+## 4. Requirements and verification cases in the model — **BUILT, two things left open**
 
-**In `~/proj/protocol-to-sysml`.** This is the half of "an actual systems engineering
-framework" that the current work does not touch. The behaviour model exists; the
-engineering frame around it does not.
+**In `~/proj/protocol-to-sysml`.** This was the half of "an actual systems engineering
+framework" that the first round did not touch: the behaviour model existed, the engineering
+frame around it did not.
 
-```sysml
-requirement def NoRefundBeforeIdentity {
-    doc /* A refund is proposed only after identity is verified. */
-}
-verification def ProtocolTrace {
-    subject agent : RefundAgent;
-    objective {
-        verify requirement NoRefundBeforeIdentity;
-    }
-}
+**How it was built.** `proto2sysml/requirements.py` holds one property shape — *whenever a
+state in `trigger` is visited, every state in `prior` was already visited on the same path* —
+and decides it by enumerating every simple path from the initial state. `examples/refund.py`
+declares two `Obligation`s, `NoRefundBeforeIdentity` and `ApprovalBeforeRefund`, one per
+Concordat claim. `gate.py` decides them before emitting anything, then emits each as a
+`requirement def` whose `doc` carries the statement plus a `verification def` whose
+`subject agent : RefundAgent;` and `objective { verify …; }` name it. The emitted
+preface sits after the shared declarations and before the machines, so the claims are met
+before the behaviour they constrain. `proto2sysml/verify.py` re-reads the requirement names
+and statements off the parsed model (`Model.requirements`) and the verification link through
+`Model.verifications` / `VerificationCase.verified_requirements`, matching the re-emitted
+text a second time.
+
+One fact discovered on the way, upstream (item 7): sysmlpy 0.106.21 fixed
+`Model.requirements` / `Model.verifications` / `verified_requirements` (#125, #123, #124)
+and `Transition.effect` / `doc` binding (#121, #122), so the verifier reads both halves
+straight off the model and only cross-checks the re-emitted text.
+
+```
+$ ~/proj/scribble-py/.venv/bin/python gate.py
+requirements: 2 checked over 3 path(s) of RefundAgentProtocol
+emitted out/refund_agent.sysml: 1 machine(s), 5 states, 5 transitions, 2 requirement(s)
+...
+OK: 2 models, 7 machines, 35 states, 35 transitions, 2 requirements verified in the model, ...
 ```
 
-That exact snippet parses and analyses with zero errors under sysmlpy 0.106.16, so the
-construct exists and the work is what goes inside it. The useful version is stronger than a
-`satisfy` link: a verification case whose objective is a *trace property* over the machine,
-discharged by the simulator walk the gate already runs (every visited state after
-`propose_refund` was entered from `verified`). That makes the model's claims checkable
-instead of decorative.
+Still open here:
 
-Done when: two requirements are declared on the refund protocol, a trace check for each is
-executed by `gate.py`, and `sysmlpy.analyze` stays at zero errors. Confirm along the way
-which requirement/verification constructs sysmlpy actually resolves, and record anything it
-drops.
+- **The simulator does not discharge the requirement.** The claim is decided by path
+  enumeration, not by the simulated walk, so a requirement can be "verified" by the gate and
+  never exercised by the single scenario that runs. Extending `check` to accept a scenario
+  and to state "this trace satisfies these requirements" would join the two.
+- **Only one property shape.** Liveness ("every path eventually refunds"), reachability
+  ("`denied` is reachable"), and data properties ("the refunded amount equals the approved
+  amount") need a richer language; see the README's "What this does not do".
+- **Requirements are hand-written.** They live in `examples/refund.py`, not in the protocol.
+  Once payload types (item 2) exist, some of them could be derived from the Scribble source
+  plus a short annotation.
+
+Done when: the remaining three bullets are closed, and `sysmlpy.analyze` stays at zero errors
+(it does — 4 `UNRESOLVED_TRIGGER_PAYLOAD` warnings in scratch probes came from hand-written
+probes that never defined their messages; the emitted package defines every `attribute def
+msg_*` it accepts).
 
 ## 5. Item flows for message payloads
 
@@ -155,16 +177,46 @@ reviewer meets it.
 Done when: a nondeterministic machine is rejected by the model-level check, not only by the
 emitter, and the check is tested both ways.
 
-## 7. Expose `effect` and `doc` in sysmlpy's public model
+## 7. Expose `effect`, `doc`, and requirement links in sysmlpy's public model — **FIXED in sysmlpy 0.106.21, shipped 2026-12-20**
 
-**Upstream gap, in `~/proj/sysmlpy`.** `Transition.effect` is always `None` and `State.doc`
-is always `None`, although parsing and `dump()` both preserve them; the bridge's verifier
-therefore reads those two fields out of the re-emitted text. Fixing the public model removes
-that workaround and is the kind of defect the repo's own layer walk is designed for
-(`references/parser-and-emitter.md`: `__init__`, `dump()`, `get_definition()`).
+**Upstream gap, in `~/proj/sysmlpy`.** Three fields were parsed and dumped but never bound
+into the object model, so anything downstream had to scrape text. Measured against
+**0.106.20** on 2026-12-20 (probe fixtures), re-measured against **0.106.21**
+with `/tmp/probe_item7.py`:
 
-Done when: `effect` and `doc` read back from the model, the text fallback in
-`proto2sysml/verify.py` is deleted, and dump → parse → dump still holds.
+- **`Transition.effect`** now binds: `t1` reads back `effect == 'act_go'`. FIXED (#121).
+- **`doc`** now binds for `state def`, `state` usage and `action def`: the probe reads
+  `M.doc == 'state doc'`, `act_go.doc == 'action doc'`. FIXED (#122).
+- **`Model.requirements` and `Model.verifications`** now bind on a loaded model
+  (`['R1']` / `['VC']`). FIXED (#125).
+- **`verify X;` in a case objective** now resolves through `analyze()` (no diagnostics)
+  and `verified_requirements == ['R1']`. FIXED (#123). Both spellings now fill
+  `verified_requirements` (`verify X;` and `verify requirement X;` both give `['R1']` on
+  0.106.24, probe re-run this session), so the bridge writes `verify X;`, the form
+  sysmlpy's own examples use.
+
+The bridge's `proto2sysml/verify.py` now reads the requirement link from
+`Model.verifications` / `verified_requirements` instead of scraping text; the re-emitted
+text is matched as a second check.
+
+Filed upstream on 2026-12-20 against `mycr0ft/sysmlpy` (all reproduced on 0.106.20, each with a
+runnable fixture in the body):
+
+- **#121** `Transition.effect` always `None` (`_extract_effect` guard)
+- **#122** `doc` dropped for state/action definitions and usages
+- **#123** `verify` in a case objective is never resolved (`_check_verify_targets` skips
+  non-`Requirement` elements; typo'd targets pass `analyze()` silently)
+- **#124** `verified_requirements` empty for the `verify requirement X;` spelling (fix or
+  document; this repo should emit `verify X;` regardless)
+- **#125** every `Model` kind accessor is empty for a loaded model, no `verifications`
+  accessor
+- **#126** search/traversal warts: `find_one(type=)` rejected, `traverse` needs two
+  arguments, `Transition` invisible to `find_all`, `.children` scalar-or-list
+- **#127** `frame concern` dropped from `dump()`
+
+Two more that belong to the same silent-drop family and are *not* filed, because they need a
+repro against the normative grammar first: `concern c { subject s; }` loses its body on
+round-trip, and issue #120 (already open) is the `individual` member dropping the same way.
 
 ## 8. CI for the bridge
 
