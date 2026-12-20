@@ -107,6 +107,12 @@ guard on a decision, and the effect rendering for sends.
   write them by hand.
 - `do` calls are one opaque edge per call, not an inlined callee machine.
 
+## What is next
+
+`FUTURE.md` lists the open items with enough context to pick up cold: the sysmlpy `step()`
+defect, payload types on EFSM edges, inlining `do` calls, requirements and verification
+cases in the model, item flows, CI, and the 0.2.0 release question.
+
 ## Licence
 
 MPL-2.0, file-level copyleft: embed it in a proprietary model pipeline if that is useful, and
